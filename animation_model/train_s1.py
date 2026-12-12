@@ -208,6 +208,51 @@ def log_validation(
 
     return val_results
 
+def _dilate(x, k):
+    return F.max_pool2d(x, k, stride=1, padding=k // 2)
+
+
+def _erode(x, k):
+    # outside the image counts as background, so a head cut off by the frame border is eroded there too
+    return -F.max_pool2d(-F.pad(x, [k // 2] * 4, value=0.), k, stride=1)
+
+
+def region_weight_map(batch, cfg):
+    """Loss weight at latent resolution, (b, 1, h, w), in [1, 1 + region_weight].
+
+    region_mode 'edge' (default): edges of the target render inside the face (brows, eyelids, nose, lips),
+    independent of head pose. The face silhouette is closed (fills the eye / mouth holes) and eroded,
+    so the outline against the background gets no weight, but the lip and eye contours do.
+    region_mode 'diff': old version, |target render - reference render| (mostly follows head motion).
+    """
+    # with lip_lines the model input has lip contours drawn on it; the weights come from the plain render,
+    # so the drawn lines do not pull the weight away from brows / eyes
+    tg = (batch["tgt_guid_plain"] if "tgt_guid_plain" in batch else batch["tgt_guid"][:, :3]).float()  # (b, 3, H, W), [0, 1]
+    valid = tg.flatten(1).amax(1) > 0                                        # skip failed (black) renders
+    if cfg.get("region_mode", "edge") == "diff":
+        rg = batch["ref_guid"][:, :3].float()
+        valid = valid & (rg.flatten(1).amax(1) > 0)
+        d = (tg - rg).abs().mean(1, keepdim=True)
+        d = F.avg_pool2d(F.max_pool2d(d, kernel_size=8), 3, stride=1, padding=1)
+        m = (d / cfg.get("region_thresh", 0.1)).clamp(0, 1)
+    else:
+        g = tg.mean(1, keepdim=True)
+        face = (g > 0.02).float()
+        face = _erode(_erode(_dilate(face, 81), 81), cfg.get("region_erode", 33))  # close holes, drop outline
+        g = F.avg_pool2d(g, 5, stride=1, padding=2)
+        kx = torch.tensor([[-1., 0., 1.], [-2., 0., 2.], [-1., 0., 1.]], device=g.device).view(1, 1, 3, 3)
+        e = torch.sqrt(F.conv2d(g, kx, padding=1) ** 2 + F.conv2d(g, kx.transpose(2, 3), padding=1) ** 2) * face
+        m = torch.zeros_like(e)
+        for i in range(len(e)):
+            v = e[i][face[i] > 0]
+            if v.numel() > 100:  # scale-free: smooth shading (median) -> 0, strongest edges (top 2%) -> 1
+                lo, hi = v.quantile(0.5), v.quantile(cfg.get("region_quantile", 0.98))
+                m[i] = ((e[i] - lo) / (hi - lo).clamp_min(1e-6)).clamp(0, 1) * face[i]
+        m = F.avg_pool2d(F.max_pool2d(m, kernel_size=8), 3, stride=1, padding=1)
+    m = m * valid.view(-1, 1, 1, 1).float()
+    return 1 + cfg.region_weight * m
+
+
 def setup_guidance_encoder(cfg):
     guidance_encoder_group = dict()
 
@@ -299,7 +344,16 @@ def main(cfg):
     ).to(device="cuda")
 
     
-    guidance_encoder_group = setup_guidance_encoder(cfg)# 所有的encoder使用的都是一样的
+    guidance_encoder_group = setup_guidance_encoder(cfg)
+
+    # fine-tuning: start from existing stage 1 weights
+    init_dir = cfg.get("init_ckpt_dir", None)
+    if init_dir:
+        load = lambda f: torch.load(osp.join(init_dir, f), map_location="cpu")
+        for name, module in [("denoising_unet", denoising_unet), ("reference_unet", reference_unet)] + \
+                [(f"guidance_encoder_{g}", m) for g, m in guidance_encoder_group.items()]:
+            res = module.load_state_dict(load(f"{name}.pth"), strict=False)
+            logger.info(f"init {name} from {init_dir}: missing {len(res.missing_keys)}, unexpected {len(res.unexpected_keys)}")
 
     # Freeze some modules
     vae.requires_grad_(False)
@@ -394,6 +448,11 @@ def main(cfg):
         sample_margin=cfg.data.sample_margin,
         guids=cfg.data.guids,
         bbox_crop=cfg.data.bbox_crop,
+        repeats=cfg.data.get("repeats", None),
+        lip_lines=cfg.data.get("lip_lines", False),
+        lip_thickness=cfg.data.get("lip_thickness", 2.0),
+        face_lines=cfg.data.get("face_lines", None),          # e.g. [lips, brows, eyes]; overrides lip_lines
+        line_thickness=cfg.data.get("line_thickness", None),
     )
     train_dataloader = torch.utils.data.DataLoader(
         train_dataset, batch_size=cfg.data.train_bs, shuffle=True, num_workers=4
@@ -519,11 +578,21 @@ def main(cfg):
                     uncond_fwd,
                 )
                 
-                if cfg.snr_gamma == 0:
-                    loss = F.mse_loss(
-                        model_pred.float(), target.float(), reduction="mean"
-                    )
+                # region weight: emphasise where the render changes between the reference and the
+                # target frame (brows, eyes, lips ...), so small expression changes count in the loss
+                region_w = None
+                if cfg.get("region_weight", 0) > 0:
+                    with torch.no_grad():
+                        region_w = region_weight_map(batch, cfg).unsqueeze(2).to(model_pred.dtype)  # (b, 1, 1, h, w)
+
+                loss = F.mse_loss(model_pred.float(), target.float(), reduction="none")
+                dims = list(range(1, len(loss.shape)))
+                if region_w is not None:
+                    w = region_w.float().expand_as(loss)
+                    loss = (loss * w).sum(dim=dims) / w.sum(dim=dims)   # weighted mean: same scale as before
                 else:
+                    loss = loss.mean(dim=dims)
+                if cfg.snr_gamma != 0:
                     snr = compute_snr(train_noise_scheduler, timesteps)
                     if train_noise_scheduler.config.prediction_type == "v_prediction":
                         # Velocity objective requires that we add one to SNR values before we divide by them.
@@ -534,14 +603,8 @@ def main(cfg):
                         ).min(dim=1)[0]
                         / snr
                     )
-                    loss = F.mse_loss(
-                        model_pred.float(), target.float(), reduction="none"
-                    )
-                    loss = (
-                        loss.mean(dim=list(range(1, len(loss.shape))))
-                        * mse_loss_weights
-                    )
-                    loss = loss.mean()
+                    loss = loss * mse_loss_weights
+                loss = loss.mean()
                     
                 avg_loss = accelerator.gather(loss.repeat(cfg.data.train_bs)).mean()
                 train_loss += avg_loss.item() / cfg.solver.gradient_accumulation_steps
@@ -572,6 +635,16 @@ def main(cfg):
                         save_path = os.path.join(save_dir, "checkpoints", f"checkpoint-{global_step}")
                         delete_additional_ckpt(save_dir, 6)
                         accelerator.save_state(save_path)                
+                if cfg.get("save_model_steps", 0) and global_step % cfg.save_model_steps == 0 \
+                        and accelerator.is_main_process:
+                    unwrap_model = accelerator.unwrap_model(model)
+                    wdir = f"{save_dir}/saved_models/step-{global_step}"
+                    os.makedirs(wdir, exist_ok=True)
+                    torch.save(unwrap_model.reference_unet.state_dict(), f"{wdir}/reference_unet.pth")
+                    torch.save(unwrap_model.denoising_unet.state_dict(), f"{wdir}/denoising_unet.pth")
+                    for guid_type in unwrap_model.guidance_types:
+                        torch.save(getattr(unwrap_model, f"guidance_encoder_{guid_type}").state_dict(),
+                                   f"{wdir}/guidance_encoder_{guid_type}.pth")
                 # check data
                 if global_step % cfg.checkpointing_steps == 0 or global_step == 1:
                     img_forcheck = batch['tgt_img'] * 0.5 + 0.5
@@ -579,6 +652,9 @@ def main(cfg):
                     guid_forcheck = list(torch.chunk(batch['tgt_guid'], batch['tgt_guid'].shape[1]//3, dim=1))
                     batch_forcheck = torch.cat([ref_forcheck, img_forcheck] + guid_forcheck, dim=0)
                     save_image(batch_forcheck, f'{cfg.output_dir}/{cfg.exp_name}/sanity_check/data-{global_step:06d}-rank{accelerator.device.index}.png', nrow=4)
+                    if region_w is not None:
+                        wmap = F.interpolate(region_w[:, :, 0].float(), scale_factor=8) / (1 + cfg.region_weight)
+                        save_image(wmap, f'{cfg.output_dir}/{cfg.exp_name}/sanity_check/weight-{global_step:06d}-rank{accelerator.device.index}.png', nrow=4)
                 # log validation
                 if global_step % cfg.validation.validation_steps == 0 or global_step == 1:
                     if accelerator.is_main_process:
@@ -691,5 +767,4 @@ if __name__ == "__main__":
     shutil.copy(args.config, os.path.join(save_dir, 'sanity_check', f'{config.exp_name}.yaml'))
     shutil.copy(os.path.abspath(__file__), os.path.join(save_dir, 'sanity_check'))
     
-    main(config)             
-    
+    main(config)

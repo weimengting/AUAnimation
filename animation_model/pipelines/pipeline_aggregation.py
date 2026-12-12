@@ -363,12 +363,16 @@ class MultiGuidance2LongVideoPipeline(DiffusionPipeline):
         return_dict: bool = True,
         callback: Optional[Callable[[int, int, torch.FloatTensor], None]] = None,
         callback_steps: Optional[int] = 1,
-        context_schedule="uniform",
-        context_frames=24,
+        context_schedule="sliding",
+        context_frames=12,
         context_stride=1,
         context_overlap=4,
         context_batch_size=1,
         interpolation_factor=1,
+        expr_guidance_scale=1.0,
+        expr_guidance_until=1.0,
+        expr_guidance_scale_lower=None,
+        expr_split=0.55,
         **kwargs,
     ):
         # Default height and width to unet
@@ -436,6 +440,7 @@ class MultiGuidance2LongVideoPipeline(DiffusionPipeline):
         ref_image_latents = ref_image_latents * 0.18215  # (b, 4, h, w)
 
         guidance_fea_lst = []
+        neutral_fea_lst = []
         for guidance_type, guidance_pil_lst in multi_guidance_group.items():
             guidance_tensor_lst = [
                 torch.from_numpy(np.array(guidance_image.resize((width, height))))
@@ -461,8 +466,29 @@ class MultiGuidance2LongVideoPipeline(DiffusionPipeline):
                 guidance_fea_lst += [torch.concat(guidance_tensor_lst, axis=2)]
             else:
                 guidance_fea_lst += [guidance_encoder(guidance_tensor)]
-        
-        guidance_fea = torch.stack(guidance_fea_lst).sum(0) 
+            # per-condition strength (e.g. {"normal": 1.2}); 1 = as trained
+            g_scale = float((getattr(self, "guid_scales", None) or {}).get(guidance_type, 1.0))
+            if g_scale != 1.0:
+                guidance_fea_lst[-1] = guidance_fea_lst[-1] * g_scale
+
+            if expr_guidance_scale != 1.0 or expr_guidance_scale_lower not in (None, 1.0):
+                # neutral condition: first frame (AU = 0) repeated over time
+                neutral_fea_lst += [
+                    g_scale * guidance_encoder(guidance_tensor[:, :, :1]).expand_as(guidance_fea_lst[-1])
+                ]
+
+        guidance_fea = torch.stack(guidance_fea_lst).sum(0)
+        neutral_fea = torch.stack(neutral_fea_lst).sum(0) if neutral_fea_lst else None
+
+        # per-row expression scale: upper face uses expr_guidance_scale, lower face
+        # (below expr_split, as a fraction of image height) uses expr_guidance_scale_lower
+        expr_scale_map = expr_guidance_scale
+        if neutral_fea is not None and expr_guidance_scale_lower is not None:
+            h_lat = latents.shape[3]
+            y = (torch.arange(h_lat, device=latents.device, dtype=latents.dtype) + 0.5) / h_lat
+            band = 0.05
+            w_low = ((y - (expr_split - band)) / (2 * band)).clamp(0, 1)
+            expr_scale_map = (expr_guidance_scale + (expr_guidance_scale_lower - expr_guidance_scale) * w_low).view(1, 1, 1, -1, 1)
 
         context_scheduler = get_context_scheduler(context_schedule)
 
@@ -541,9 +567,32 @@ class MultiGuidance2LongVideoPipeline(DiffusionPipeline):
                         return_dict=False,
                     )[0]
 
+                    # expression guidance: amplify (target - neutral) in prediction space
+                    # only in the first part of denoising (structure); late steps refine texture
+                    if neutral_fea is not None and i < expr_guidance_until * len(timesteps):
+                        latent_neutral_input = torch.cat(
+                            [neutral_fea[:, :, c] for c in context]
+                        ).repeat(2 if do_classifier_free_guidance else 1, 1, 1, 1, 1)
+                        pred_neutral = self.denoising_unet(
+                            latent_model_input,
+                            t,
+                            encoder_hidden_states=encoder_hidden_states,
+                            guidance_fea=latent_neutral_input,
+                            return_dict=False,
+                        )[0]
+                        pred = pred_neutral + expr_scale_map * (pred - pred_neutral)
+
+                    # cross-fade overlapping windows: lower weight near window edges
+                    win = len(context[0])
+                    wts = torch.ones(win, device=latents.device, dtype=latents.dtype)
+                    if context_schedule == "sliding":
+                        ramp = min(context_overlap, win // 2)
+                        for k in range(ramp):
+                            wts[k] = wts[win - 1 - k] = (k + 1) / (ramp + 1)
+                    wts = wts.view(1, 1, -1, 1, 1)
                     for j, c in enumerate(context):
-                        noise_pred[:, :, c] = noise_pred[:, :, c] + pred
-                        counter[:, :, c] = counter[:, :, c] + 1
+                        noise_pred[:, :, c] = noise_pred[:, :, c] + pred * wts
+                        counter[:, :, c] = counter[:, :, c] + wts
 
                 
                 noise_pred = noise_pred / counter

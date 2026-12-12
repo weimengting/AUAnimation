@@ -42,9 +42,33 @@ def uniform(
             ]
 
 
+def sliding(
+    step: int = ...,
+    num_steps: Optional[int] = None,
+    num_frames: int = ...,
+    context_size: Optional[int] = None,
+    context_stride: int = 1,
+    context_overlap: int = 4,
+    closed_loop: bool = False,
+):
+    """Fixed, non-wrapping windows; the last window is aligned to the end of the video
+    (uniform() wraps the last window around to frame 0, mixing the end and the start)."""
+    if num_frames <= context_size:
+        yield list(range(num_frames))
+        return
+    stride = max(context_size - context_overlap, 1)
+    starts = list(range(0, num_frames - context_size + 1, stride))
+    if starts[-1] != num_frames - context_size:
+        starts.append(num_frames - context_size)
+    for s in starts:
+        yield list(range(s, s + context_size))
+
+
 def get_context_scheduler(name: str) -> Callable:
     if name == "uniform":
         return uniform
+    if name == "sliding":
+        return sliding
     else:
         raise ValueError(f"Unknown context_overlap policy {name}")
 

@@ -19,7 +19,7 @@ from models.unet_2d_condition import UNet2DConditionModel
 from models.unet_3d import UNet3DConditionModel
 from models.mutual_self_attention import ReferenceAttentionControl
 from models.guidance_encoder import GuidanceEncoder
-from models.champ_model import ChampModel
+from models.animation_model import AnimationModel
 from models.exp_encoder import ExpEncoder
 from pipelines.pipeline_aggregation import MultiGuidance2LongVideoPipeline
 from transformers import CLIPTokenizer, CLIPTextModel
@@ -133,9 +133,10 @@ def inference(
         denoising_unet=denoising_unet,
         **guidance_encoder_group,
         scheduler=scheduler,
-        guidance_process_size=cfg.data.get("guidance_process_size", None)
+        guidance_process_size=(cfg.get("data") or {}).get("guidance_process_size", None)
     )
     pipeline = pipeline.to(device, dtype)
+    pipeline.guid_scales = dict(cfg.get("guid_scales") or {})
 
     prompt = "A close up of a person."
     prompt_embeds = text_encoder(tokenize_captions(tokenizer, [prompt]).to('cuda'))[0]
@@ -150,6 +151,13 @@ def inference(
         num_inference_steps=cfg.num_inference_steps,
         guidance_scale=cfg.guidance_scale,
         generator=generator,
+        context_frames=cfg.get("context_frames", 12),
+        context_overlap=cfg.get("context_overlap", 4),
+        expr_guidance_scale=cfg.get("expr_guidance_scale", 1.0),
+        expr_guidance_until=cfg.get("expr_guidance_until", 1.0),
+        expr_guidance_scale_lower=cfg.get("expr_guidance_scale_lower", None),
+        expr_split=cfg.get("expr_split", 0.55),
+        context_schedule=cfg.get("context_schedule", "sliding"),
     ).videos
 
     del pipeline
@@ -253,8 +261,8 @@ def main(cfg):
         mode="read",
         fusion_blocks="full",
     )
-    # model的作用是取出里面的子module
-    model = ChampModel(
+    
+    model = AnimationModel(
         reference_unet=reference_unet,
         denoising_unet=denoising_unet,
         reference_control_writer=reference_control_writer,

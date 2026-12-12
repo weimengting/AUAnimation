@@ -22,3 +22,11 @@ wandb/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+
+# v2
+checkpoints/
+demo/inputs/
+demo/out/
+demo/demo_list.csv
+!assets/*.gif
+!assets/*.mp4

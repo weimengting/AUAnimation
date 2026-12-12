@@ -10,6 +10,11 @@ from PIL import Image
 from torch.utils.data import Dataset
 from decord import VideoReader, cpu
 
+try:
+    from .lmk_utils import lmk_pixels, draw_face_lines, parse_parts
+except ImportError:  # run as a script
+    from lmk_utils import lmk_pixels, draw_face_lines, parse_parts
+
 
 class CeleDataset(Dataset):
     def __init__(
@@ -24,6 +29,11 @@ class CeleDataset(Dataset):
             aug_type: str = "Resize",  # "Resize" or "Padding"
             select_face=False,
             max_retry: int = 5,
+            repeats: list = None,  # per (video_dir, render_dir) pair, to balance datasets
+            lip_lines: bool = False,  # draw FLAME lip contours on the "render" guidance (needs <render_dir>/codes/*.npz)
+            lip_thickness: float = 2.0,  # line width in px at 512 px; must match make_au_pose_renders.py
+            face_lines=None,  # parts to draw, e.g. ["lips", "brows", "eyes"]; overrides lip_lines (lip_lines: true == ["lips"])
+            line_thickness: float = None,  # line width for face_lines; default lip_thickness
     ):
         super().__init__()
         assert len(video_dirs) == len(render_dirs)
@@ -37,22 +47,37 @@ class CeleDataset(Dataset):
         self.aug_type = aug_type
         self.select_face = select_face
         self.max_retry = max_retry
+        self.repeats = repeats or [1] * len(video_dirs)
+        self.line_parts = parse_parts(face_lines) if face_lines else (("lips",) if lip_lines else ())
+        self.line_thickness = float(lip_thickness if line_thickness is None else line_thickness)
+        self.lip_lines = bool(self.line_parts)  # "draw lines at all"; kept under the old name
+        self.lip_thickness = self.line_thickness
+        if self.line_parts:
+            assert "render" in guids, "face lines are drawn on the 'render' guidance"
+            print(f"CeleDataset: drawing {'+'.join(self.line_parts)} lines, thickness {self.line_thickness:g}")
 
         self.data_lst = self.generate_data_lst()
         self.pixel_transform, self.guid_transform = self.setup_transform()
 
     def generate_data_lst(self):
         data_lst = []
-        for video_dir, render_dir in zip(self.video_dirs, self.render_dirs):
-            
+        for video_dir, render_dir, rep in zip(self.video_dirs, self.render_dirs, self.repeats):
+            n0 = len(data_lst)
             valid = None
             for guid in self.guids:
                 names = set(f for f in os.listdir(os.path.join(render_dir, guid))
                             if f.endswith(".mp4") and not f.endswith(".part.mp4"))
                 valid = names if valid is None else valid & names
+            if self.lip_lines:  # only videos whose landmarks exist
+                codes = set(f[:-4] + ".mp4" for f in os.listdir(os.path.join(render_dir, "codes"))
+                            if f.endswith(".npz") and not f.endswith(".part.npz"))
+                print(f"  {render_dir}: {len(valid - codes)} renders without codes are skipped")
+                valid &= codes
             for name in sorted(os.listdir(video_dir)):
                 if name in valid:
                     data_lst.append((os.path.join(video_dir, name), render_dir, name))
+            data_lst += data_lst[n0:] * (int(rep) - 1)
+            print(f"  {video_dir}: {(len(data_lst) - n0) // max(int(rep), 1)} videos x{rep}")
         print(f"CeleDataset: {len(data_lst)} videos")
         return data_lst
 
@@ -136,6 +161,13 @@ class CeleDataset(Dataset):
 
         return tgt_img_idx
 
+    def lip_points(self, render_dir, name, idx):
+        """(68, 2) render pixels of frame idx, or None if that frame has no landmarks"""
+        z = np.load(os.path.join(render_dir, "codes", name[:-4] + ".npz"))
+        if idx >= len(z["drawn"]) or not z["drawn"][idx]:
+            return None
+        return lmk_pixels(z, [idx])[0]
+
     def __len__(self):
         return len(self.data_lst)
 
@@ -154,11 +186,21 @@ class CeleDataset(Dataset):
             if all(f.max() > 0 for f in guid_frames):
                 break
 
+        ref_guid_frames = [vr[ref_img_idx].asnumpy() for vr in guid_vrs]
         src_frames = src_vr.get_batch([ref_img_idx, tgt_img_idx]).asnumpy()  # (2, H, W, 3) RGB
         h, w = src_frames.shape[1:3]
         ref_img_pil = Image.fromarray(src_frames[0])
         tgt_img_pil = Image.fromarray(src_frames[1])
-        tgt_guid_pil_lst = [Image.fromarray(np.ascontiguousarray(f[:h, :w])) for f in guid_frames]
+        tgt_guid_arrs = [np.ascontiguousarray(f[:h, :w]) for f in guid_frames]
+        tgt_plain_pil = None
+        if self.lip_lines:
+            # the model sees the render with face lines; the region-weighted loss keeps using the plain render
+            gi = self.guids.index("render")
+            tgt_plain_pil = Image.fromarray(tgt_guid_arrs[gi])
+            tgt_guid_arrs[gi] = draw_face_lines(tgt_guid_arrs[gi], self.lip_points(render_dir, name, tgt_img_idx),
+                                                self.line_parts, self.line_thickness)
+        tgt_guid_pil_lst = [Image.fromarray(f) for f in tgt_guid_arrs]
+        ref_guid_pil_lst = [Image.fromarray(np.ascontiguousarray(f[:h, :w])) for f in ref_guid_frames]
 
         # augmentation
         state = torch.get_rng_state()
@@ -166,14 +208,18 @@ class CeleDataset(Dataset):
         tgt_img = self.augmentation(tgt_img_pil, self.pixel_transform, state)  
         tgt_guid = self.augmentation(tgt_guid_pil_lst, self.guid_transform, state)  
         ref_img_vae = self.augmentation(ref_img_pil, self.pixel_transform, state)  
+        ref_guid = self.augmentation(ref_guid_pil_lst, self.guid_transform, state)  # for the region-weighted loss
         prompt = 'A close up of a person.'
 
         sample = dict(
             tgt_img=tgt_img,
             tgt_guid=tgt_guid,
             ref_img=ref_img_vae,
+            ref_guid=ref_guid,
             prompt=prompt,
         )
+        if tgt_plain_pil is not None:  # (3, H, W) render without the lines, for region_weight_map
+            sample["tgt_guid_plain"] = self.augmentation(tgt_plain_pil, self.guid_transform, state)
 
         return sample
 

@@ -1,0 +1,8 @@
+# image,au_sequence,pose_video,pose_start,label,aus   (paths relative to this file; pose_video / pose_start / aus may be empty)
+# copy to demo_list.csv and put your square face crops (crop_face.py) and head-motion video(s) in inputs/
+inputs/person1.png,au_seqs/laugh.csv,inputs/head_motion.mp4,0,Laugh,6+12+25+26
+inputs/person2.png,au_seqs/smile_open.csv,inputs/head_motion.mp4,40,Open smile,6+12+25
+inputs/person3.png,au_seqs/surprise.csv,inputs/head_motion.mp4,80,Surprise,1+2+5+25+26
+inputs/person4.png,au_seqs/disgust.csv,,,Disgust,4+9+15
+inputs/person5.png,au_seqs/glare.csv,,,Glare,4+5
+inputs/person6.png,au_seqs/sad.csv,,,Sadness,1+4+15
