@@ -22,6 +22,8 @@ import subprocess
 import cv2
 import numpy as np
 
+os.environ.setdefault('TORCHDYNAMO_DISABLE', '1')  # face_alignment calls torch.compile; fails without a C compiler
+
 try:
     import imageio_ffmpeg
     FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
