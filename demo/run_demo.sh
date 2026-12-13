@@ -7,8 +7,8 @@
 # demo_list.csv, one row per tile (paths relative to the csv; pose_video, pose_start and aus may be empty):
 #   image,au_sequence,pose_video,pose_start,label,aus
 #   inputs/anna.png,au_seqs/laugh.csv,inputs/head_motion.mp4,0,Laugh,6+12+25+26
-# Images: square face crops with the face in about the middle half of the frame (demo/crop_face.py); faces that
-# fill the frame give clearly worse results. Pose video: a square face video with head motion; its rotation
+# Images: square face crops framed like the training data (demo/crop_face.py: eye distance about 0.18 of the width;
+# faces above ~0.25 give clearly worse results). Pose video: a square face video with head motion; its rotation
 # relative to its first used frame is added to the image's head pose (--pose_mode relative).
 #
 # Environment variables:

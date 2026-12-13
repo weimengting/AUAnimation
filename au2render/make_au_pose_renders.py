@@ -279,6 +279,17 @@ def main(args):
             lm = opdict['landmarks2d'][0, :, :2].float().cpu().numpy()[None]
             lmks.append(lmk_to_pixels(lm, tform_np, crop_size, orig_hw, r.shape[:2])[0])
 
+        # framing check (README, "Input images"): eye distance / frame width at frame 0. CelebV-HQ training data:
+        # about 0.18 (10-90 %: 0.13-0.23); clearly worse at ~0.32
+        l0 = lmks[0]
+        if np.isfinite(l0).all():
+            iod = float(np.linalg.norm(l0[42:48].mean(0) - l0[36:42].mean(0))) / frames[0].shape[1]
+            if iod > 0.25:
+                print(f'[warn] {name}: the face is large (eye distance {iod:.2f} of the frame width; training data ~0.18, '
+                      f'works up to ~0.25). Expect weaker expressions and artifacts; crop the image with demo/crop_face.py.')
+            elif iod < 0.13:
+                print(f'[warn] {name}: the face is small (eye distance {iod:.2f} of the frame width; training data ~0.18). '
+                      f'Fine details may be lost; crop the image with demo/crop_face.py.')
         write_video(frames, out_path, fps)
         for m in extra_maps:
             write_video(mframes[m], osp.join(args.out_dir, m, f'{name}.mp4'), fps)

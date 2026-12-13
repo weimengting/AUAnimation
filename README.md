@@ -268,11 +268,30 @@ Both scripts also have a batch mode (`--img_dir` / `--au_dir` or `--list` for th
 
 ### Input images
 
-Use a **square crop with the face in about the middle half of the frame**, like the training data (512 × 512;
-other sizes are resized, non-square images are squashed). `demo/crop_face.py` makes such crops from photos or
-videos. **Faces that fill the frame give clearly worse results.** The person should look roughly neutral and
-frontal: the AU offsets are added to the image's own expression (`--base_exp input`), so an open mouth or a
-frown in the image stays in every frame; `--base_exp zero` starts from the FLAME neutral face instead.
+Use a **square crop (512 × 512) framed like the training data**. The model was trained on CelebV-HQ, where the
+distance between the two eye centres is about **18 % of the frame width** (≈ 92 px at 512). How the face size in
+the input affects the result (eye distance / frame width, measured with the same FLAME landmarks):
+
+| eye distance | at 512 px | |
+|---|---|---|
+| 0.13–0.23 | 68–118 px | 10–90 % of the training videos (median 0.18) |
+| up to ≈ 0.25 | up to ≈ 128 px | still works (FFHQ-aligned images are about 0.24) |
+| ≈ 0.32 | ≈ 165 px | **clearly weaker expressions and artifacts** (the same FFHQ images zoomed ×1.33) |
+
+Make the crops with `demo/crop_face.py` (face_alignment, in the DECA env); it prints the eye distance of every
+crop and warns outside 0.13–0.25. Where the crop extends past the photo (e.g. a face that fills a portrait), it
+pads the photo instead of shrinking the crop, so the face keeps its size (`--pad replicate`, `white`, `black`,
+`reflect`; `--pad none` shrinks the crop as before):
+
+```bash
+python demo/crop_face.py photo.jpg --out_dir inputs                  # -> inputs/photo.png
+python demo/crop_face.py portrait.png --out_dir inputs --pad white   # photo on a white background
+```
+
+`make_au_pose_renders.py` prints the same warning when an input face is outside this range. The person should
+also look roughly neutral and frontal: the AU offsets are added to the image's own expression
+(`--base_exp input`), so an open mouth or a frown in the image stays in every frame; `--base_exp zero` starts
+from the FLAME neutral face instead.
 
 ### AU sequences
 
@@ -341,7 +360,8 @@ by eye.
 - **Open mouths** can show artifacts for a few frames: a white blob filling the mouth, fang-like teeth, dark gaps
   between the teeth.
 - **Busy backgrounds** (foliage, patterned wallpaper) flicker; plain backgrounds are stable.
-- **Framing**: faces that fill the frame are clearly worse (see [Input images](#input-images)).
+- **Framing**: faces much larger than in the training data (eye distance above ≈ 0.25 of the frame width) give
+  clearly weaker expressions (see [Input images](#input-images)).
 - Tested with 64-frame clips at 20 fps and head rotations up to about 15°.
 
 ### Other code in this release
