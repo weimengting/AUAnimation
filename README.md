@@ -1,6 +1,6 @@
 # AUAnimation: Semantically-controllable Facial Animation from a Static Image
 
-Official implementation of **AUAnimation**, accepted to *IEEE Transactions on Affective Computing* (TAC).
+This repository contains the official implementation of **AUAnimation**, accepted for publication in *IEEE Transactions on Affective Computing* (TAC).
 
 **Mengting Wei, Yante Li, Licai Sun, Yan Jiang, Ali Salar, Guoying Zhao**
 
@@ -10,48 +10,62 @@ Official implementation of **AUAnimation**, accepted to *IEEE Transactions on Af
   <img src="assets/demo_people.gif" width="70%" alt="AU-driven animation of nine faces">
 </p>
 <p align="center">
-  <img src="assets/demo_one_person.gif" width="70%" alt="one face with six AU combinations">
+  <img src="assets/demo_one_person.gif" width="70%" alt="The same face animated with six different AU combinations">
 </p>
-<p align="center"><em>Every clip starts from a single image and is driven only by the AU
-combination written under it plus a small head motion taken from a driving video. Input images are frames from
-CelebV-HQ. MP4 versions: <a href="assets/demo_people.mp4">nine faces</a>, <a href="assets/demo_one_person.mp4">one face</a>.</em></p>
+
+<p align="center"><em>
+  We animate each face from a single frame of a CelebV-HQ video. The AUs listed below each clip control the expression.
+  We also transfer subtle head movements from a driving video.
+</em></p>
+
+<p align="center">
+  <a href="assets/demo_people.mp4">Nine faces (MP4)</a> ·
+  <a href="assets/demo_one_person.mp4">One face, six AU combinations (MP4)</a>
+</p>
 
 ## Overview
 
-AUAnimation animates a single face image under semantic control from facial Action Units (AUs).
+With AUAnimation, you can animate a single portrait by controlling the intensity of facial action units (AUs) over time. For example, combine AU6 (cheek raiser) and AU12 (lip corner puller) to create a smile. Add AU25 to part the lips.
 
-We release **v2**, an improved version of our original framework. We refine the AU-to-FLAME mapping to reduce coupling between AU-induced deformations and suppress frame-to-frame jitter. We also integrate **MagicPortrait** to enable facial animation from a single image and an AU sequence.
+We release **v2** with an improved AU-to-FLAME mapping. In this version, we reduce coupling between the movements driven by different AUs and suppress frame-to-frame jitter. We also integrate [MagicPortrait](https://github.com/weimengting/MagicPortrait), our face reenactment model. In our tests, MagicPortrait produced more stable animations, especially around the eyes.
 
-- **AU → FLAME** (`au2render/`): a per-AU FLAME expression basis fitted on DISFA. AU6 and AU20 are restricted to
-  their face regions (`v2/au_basis_clean.pt`).
-- **FLAME → video**: the AU-driven FLAME face is rendered as three condition videos (shaded render, depth, normal)
-  that drive [MagicPortrait](https://github.com/weimengting/MagicPortrait), our face reenactment model: a
-  reference-guided video diffusion model built on Stable Diffusion v1.5 with AnimateDiff motion modules and a
-  guidance encoder per condition. In our tests it gave more stable results, especially around the eyes.
+### How it works
 
-## Repository Structure
+1. **Generate conditioning videos from the AU sequence.** We use DECA and SMIRK to estimate the facial parameters of the input image. For each frame, we map AU intensities to offsets in FLAME expression and jaw pose using a basis fitted on DISFA. We add these offsets to the parameters estimated from the photo. We then render the mesh in three ways to produce a shaded video, a depth video, and a surface normal video.
 
-```
-animation_model/        # video diffusion model (MagicPortrait architecture)
+2. **Animate the input image with MagicPortrait.** We use the input image as the appearance reference and the three videos to guide facial motion. MagicPortrait builds on Stable Diffusion v1.5 and uses AnimateDiff motion modules and a separate guidance encoder for each type of conditioning video.
+
+[Installation](#installation) · [Checkpoints](#checkpoints) · [Run your first animation](#run) · [AU sequences](#au-sequences) · [Known limitations](#known-limitations)
+
+## Repository structure
+
+```text
+animation_model/        # MagicPortrait video diffusion model
 ├── configs/inference/magicportrait.yaml
 ├── models/
 ├── pipelines/
 ├── utils/
-├── inference.py        # sampling loop
-└── animate_batch.py    # face image + condition videos -> video
-au2render/              # AU sequence -> FLAME condition videos (DECA + SMIRK env)
-├── decalib_patch/      # files to copy into DiffusionRig's decalib/
-├── examples/au_seqs/   # example AU sequences (.csv)
+├── inference.py        # Diffusion sampling loop
+└── animate_batch.py    # Animates a face using the three conditioning videos
+au2render/              # Generates conditioning videos from AU sequences
+├── decalib_patch/      # Files to copy into DiffusionRig's decalib/ directory
+├── examples/au_seqs/   # Short example sequences in CSV format
 ├── make_au_pose_renders.py
-├── fit_au_basis.py     # fits the AU basis on DISFA
-├── clean_au_basis.py   # restricts AU6 / AU20 to their face regions
+├── fit_au_basis.py     # Fits the AU basis on DISFA
+├── clean_au_basis.py   # Restricts AU6 and AU20 to their target regions
 └── ...
-run_au_v2.sh            # both steps in one command
-demo/                   # README demo: AU sequences, face crops, batch run, GIF grid
-assets/                 # demo GIF / MP4
+run_au_v2.sh            # Runs both stages with the v2 settings
+demo/                   # Demo sequences, face cropping, batch processing, and video grids
+assets/                 # Demo GIFs and MP4s
 ```
 
 ## Installation
+
+The two stages run in separate Python environments. Use the **AUAnimation environment** to run MagicPortrait and the [**DECA environment**](#setup-of-the-deca-environment) to generate conditioning videos with DECA and SMIRK. Make sure `ffmpeg` is installed and available on your system's `PATH`.
+
+### Set up the AUAnimation environment
+
+Clone the repository and install the dependencies for MagicPortrait.
 
 ```bash
 git clone https://github.com/weimengting/AUAnimation.git
@@ -62,15 +76,15 @@ pip install torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytor
 pip install -r ../requirements.txt
 ```
 
-The condition videos are made with DECA + SMIRK in a separate environment; see
-[Setup of the DECA environment](#setup-of-the-deca-environment). `ffmpeg` must be available on the system.
-
 ## Checkpoints
 
-v2 needs the AU basis, the [MagicPortrait](https://huggingface.co/mengtingwei/MagicPortrait) weights
-(`ckpts/`: denoising and reference UNets, guidance encoders for depth / normal / render, motion module),
-Stable Diffusion v1.5 and the SD VAE. From `animation_model/`, these paths match
-`configs/inference/magicportrait.yaml` and `run_au_v2.sh`:
+To run **v2**, download the following resources from Hugging Face.
+
+- The **AU basis** (`v2/au_basis_clean.pt`) maps AU intensities to FLAME expression and jaw pose offsets. In this basis, we restrict the effects of AU6 and AU20 to their respective facial regions.
+- The **[MagicPortrait checkpoints](https://huggingface.co/mengtingwei/MagicPortrait)** (`ckpts/`) include the denoising UNet, the reference UNet, the guidance encoders for shaded renders, depth maps, and normal maps, and the motion module.
+- **Stable Diffusion v1.5** and the **Stable Diffusion VAE** provide the base model and autoencoder for MagicPortrait.
+
+Run these commands from `animation_model/` to save the files where `configs/inference/magicportrait.yaml` and `run_au_v2.sh` expect them.
 
 ```bash
 hf download mengtingwei/AUAnimation v2/au_basis_clean.pt --local-dir checkpoints/AUAnimation
@@ -81,17 +95,13 @@ hf download stabilityai/sd-vae-ft-mse --local-dir checkpoints/sd-vae-ft-mse
 
 ## AU-driven animation
 
-Two steps, in two environments:
-
-1. **AU sequence → condition videos** (`au2render/`, DECA env): the face image is encoded with DECA + SMIRK, the
-   AU intensities are mapped to FLAME expression / jaw offsets with the AU basis and added to the image's own
-   expression, and every frame is rendered as a shaded render, a depth map and a normal map.
-2. **Conditions + image → video** (`animation_model/animate_batch.py`, AUAnimation env) with MagicPortrait.
-
 ### Setup of the DECA environment
 
-The renders use DECA as shipped with [DiffusionRig](https://github.com/adobe-research/diffusion-rig), with the
-expression from [SMIRK](https://github.com/georgeretsi/smirk):
+We use the version of DECA included in [DiffusionRig](https://github.com/adobe-research/diffusion-rig) and estimate the input expression with [SMIRK](https://github.com/georgeretsi/smirk).
+
+**1. Set up DiffusionRig.** 
+
+If you just downloaded the checkpoints, run `cd ..` to return to the AUAnimation repository root. Then clone DiffusionRig and copy our changes into its `decalib/` directory.
 
 ```bash
 git clone https://github.com/adobe-research/diffusion-rig.git
@@ -99,99 +109,147 @@ cp -r au2render/decalib_patch/* diffusion-rig/decalib/
 export DECA_ROOT=$(pwd)/diffusion-rig
 ```
 
-- Environment: follow DiffusionRig's *Environment Setup* (PyTorch, pytorch3d, face_alignment, chumpy, ...), then
-  `pip install mediapipe timm imageio-ffmpeg`.
-- DECA / FLAME files: follow DiffusionRig's *DECA Setup* to fill `$DECA_ROOT/data/` (`deca_model.tar`,
-  FLAME 2020 `generic_model.pkl`, `FLAME_texture.npz` and DECA's data files). FLAME needs a (free) account.
-- SMIRK files (see SMIRK's `quick_install.sh`): `SMIRK_em1.pt` → `$DECA_ROOT/decalib/smirk/pretrained_models/`,
-  MediaPipe `face_landmarker.task` → `$DECA_ROOT/decalib/smirk/` (or set `SMIRK_CKPT` / `MEDIAPIPE_FACE_TASK`).
+**2. Install the dependencies.** 
 
-Licenses: DiffusionRig and DECA are for non-commercial research only; see `au2render/decalib_patch/NOTICE.md`.
+ Follow the *Environment Setup* instructions in DiffusionRig to create a separate environment with PyTorch, PyTorch3D, `face_alignment`, `chumpy`, and the other dependencies. Activate that environment and install the additional packages.
+
+```bash
+pip install mediapipe timm imageio-ffmpeg
+```
+
+**3. Download the DECA and FLAME files.** 
+
+Follow DiffusionRig's *DECA Setup* instructions to place `deca_model.tar`, the FLAME 2020 model (`generic_model.pkl`), `FLAME_texture.npz`, and the remaining DECA data files in `$DECA_ROOT/data/`. You will need a free FLAME account to download the model.
+
+**4. Download the SMIRK and MediaPipe files.** 
+
+See SMIRK's `quick_install.sh` for download instructions. Place each file in the directory below or set the corresponding environment variable to its full path.
+
+| File | Default directory | Environment variable |
+|---|---|---|
+| `SMIRK_em1.pt` | `$DECA_ROOT/decalib/smirk/pretrained_models/` | `SMIRK_CKPT` |
+| `face_landmarker.task` | `$DECA_ROOT/decalib/smirk/` | `MEDIAPIPE_FACE_TASK` |
+
+
 
 ### Run
 
-From the repository root:
+For your first animation, choose a front-facing photo with a neutral expression and a plain background. The example below uses `smile_open`, which combines AU6, AU12, and AU25. In our tests, `laugh`, `surprise`, `mouth_open`, and `disgust` also worked well across a wide range of faces.
+
+From the repository root, set `DECA_PY` and `ANIM_PY` to the Python executables in your two environments. Replace the example paths with your own.
 
 ```bash
 export DECA_PY=/path/to/deca_env/bin/python ANIM_PY=/path/to/auanimation_env/bin/python
-# crop the photo like the training data first (see "Input images"); this matters for the result
-$DECA_PY demo/crop_face.py photo.jpg --out_dir inputs               # -> inputs/photo.png
-# animate
-bash run_au_v2.sh inputs/photo.png demo/au_seqs/smile_open.csv out
-# -> out/videos/smile_open.mp4 and out/videos/smile_open_grid.mp4 (reference | result | render)
-# optional head motion: POSE=head_motion.mp4 bash run_au_v2.sh ...
 ```
 
-For a first test, use a roughly neutral, frontal face on a plain background and one of the sequences that work for
-almost every face: `laugh`, `smile_open`, `surprise`, `mouth_open`, `disgust`. See
-[Known limitations](#known-limitations) for the weak ones.
-
-`run_au_v2.sh` runs these two steps with the v2 settings:
+Crop your photo to match the [framing used during training](#input-images), then run both stages with a single command.
 
 ```bash
-# 1. DECA env
-cd au2render
-python make_au_pose_renders.py --basis ../animation_model/checkpoints/AUAnimation/v2/au_basis_clean.pt \
-    --image face.png --au ../demo/au_seqs/smile_open.csv --base_exp input \
-    --au_gain 1=5 2=8 4=3 5=2.5 6=5 9=5 15=5 17=5 20=3 25=1.5 \
-    --maps render depth normal --out_dir out
-# 2. AUAnimation env
-cd ../animation_model
-python animate_batch.py --config configs/inference/magicportrait.yaml \
-    --image face.png --render ../au2render/out/render/smile_open.mp4 --out_dir out/videos --save_grid
+"$DECA_PY" demo/crop_face.py photo.jpg --out_dir inputs
+bash run_au_v2.sh inputs/photo.png demo/au_seqs/smile_open.csv out
 ```
 
-Both scripts also have a batch mode (`--img_dir` / `--au_dir` or `--list` for the renders, `--img_dir` /
-`--guid_root` for the animation; see the script headers).
+The script saves two videos in `out/videos/`.
+
+- `smile_open.mp4` shows the animated face.
+- `smile_open_grid.mp4` shows the reference image, the animation, and the shaded render side by side.
+
+To add [head motion](#head-motion) from a driving video, set `POSE` when you run the script.
+
+```bash
+POSE=head_motion.mp4 bash run_au_v2.sh inputs/photo.png demo/au_seqs/smile_open.csv out
+```
+
+#### Run the stages separately
+
+You can also run each stage independently to inspect the conditioning videos or adjust the AU gains. Both commands below use the same cropped image, `inputs/photo.png`. Each stage writes its output to an `out/` directory under its own working directory.
+
+**Stage 1. Generate the conditioning videos.**
+
+ Start in the repository root with the DECA environment active.
+
+```bash
+cd au2render
+python make_au_pose_renders.py --basis ../animation_model/checkpoints/AUAnimation/v2/au_basis_clean.pt \
+    --image ../inputs/photo.png --au ../demo/au_seqs/smile_open.csv --base_exp input \
+    --au_gain 1=5 2=8 4=3 5=2.5 6=5 9=5 15=5 17=5 20=3 25=1.5 \
+    --maps render depth normal --out_dir out
+```
+
+**Stage 2. Animate the image.** 
+
+From `au2render/`, switch to the AUAnimation environment and run the following commands.
+
+```bash
+cd ../animation_model
+python animate_batch.py --config configs/inference/magicportrait.yaml \
+    --image ../inputs/photo.png --render ../au2render/out/render/smile_open.mp4 --out_dir out/videos --save_grid
+```
+
+For batch processing, use `--img_dir` and `--au_dir` together, or pass `--list` to `make_au_pose_renders.py`. For `animate_batch.py`, use `--img_dir` and `--guid_root`. See the header of each script for details.
 
 ### Input images
 
-Use a **square crop (512 × 512) framed like the training data**. The model was trained on CelebV-HQ, where the
-distance between the two eye centres is about **18 % of the frame width** (≈ 92 px at 512). How the face size in
-the input affects the result (eye distance / frame width, measured with the same FLAME landmarks):
+Use a **512 × 512 square crop** with the centers of the eyes about **92 pixels apart**. This corresponds to 18% of the image width, the median eye spacing in the CelebV-HQ training videos.
 
-| eye distance | at 512 px | |
+We measured the distance between the eye centers using the same FLAME landmarks across datasets. The table shows how the size of the face in the crop affects the animation.
+
+| Eye distance as a share of image width | Eye distance at 512 px | Observations |
 |---|---|---|
-| 0.13–0.23 | 68–118 px | 10–90 % of the training videos (median 0.18) |
-| up to ≈ 0.25 | up to ≈ 128 px | still works (FFHQ-aligned images are about 0.24) |
-| ≈ 0.32 | ≈ 165 px | **clearly weaker expressions and artifacts** (the same FFHQ images zoomed ×1.33) |
+| 13–23% | 68–118 px | This range spans the 10th to 90th percentiles of the training videos. |
+| Up to about 25% | Up to about 128 px | The model still works well at this scale. FFHQ-aligned images typically measure about 24%. |
+| About 32% | About 165 px | Zooming in on the same FFHQ images by a factor of 1.33 led to visibly weaker expressions and more artifacts. |
 
-Make the crops with `demo/crop_face.py` (face_alignment, in the DECA env); it prints the eye distance of every
-crop and warns outside 0.13–0.25. Where the crop extends past the photo (e.g. a face that fills a portrait), it
-pads the photo instead of shrinking the crop, so the face keeps its size (`--pad replicate`, `white`, `black`,
-`reflect`; `--pad none` shrinks the crop as before):
+Run `demo/crop_face.py` from the repository root in the DECA environment. The script uses `face_alignment` to measure eye spacing for each crop and warns you if it falls outside the 13–25% range. The rendering script, `make_au_pose_renders.py`, also checks this range.
 
 ```bash
 python demo/crop_face.py photo.jpg --out_dir inputs                  # -> inputs/photo.png
 python demo/crop_face.py portrait.png --out_dir inputs --pad white   # photo on a white background
 ```
 
-`make_au_pose_renders.py` prints the same warning when an input face is outside this range. The person should
-also look roughly neutral and frontal: the AU offsets are added to the image's own expression
-(`--base_exp input`), so an open mouth or a frown in the image stays in every frame; `--base_exp zero` starts
-from the FLAME neutral face instead.
+If the crop extends beyond the photo, the script pads the image to preserve the intended face size. Choose `replicate`, `white`, `black`, or `reflect` with `--pad`. Use `--pad none` to shrink the crop to fit the photo.
+
+**The starting expression matters.** With `--base_exp input`, we add the AU offsets to the expression in the photo. If the person is frowning or has their mouth open, that expression can persist throughout the animation. Use `--base_exp zero` to start from a neutral FLAME expression.
 
 ### AU sequences
 
-The 12 DISFA AUs are supported: 1, 2, 4, 5, 6, 9, 12, 15, 17, 20, 25, 26, with intensities 0–5. A sequence is a
-`.csv` file with one row per frame and a header naming the AUs used (other AUs are 0):
+We support all 12 AUs in DISFA, with intensities ranging from **0 to 5**.
 
-```
+To specify a sequence in a CSV file, list the AUs in the header and add one row per frame. The script sets any omitted AUs to zero. For example, the first two frames of a smile might look like this.
+
+```csv
 AU6,AU12
 0.000,0.000
 0.256,0.342
-...
 ```
 
-`(T, 12)` arrays in `.pt` / `.npy` files (DISFA column order) also work.
+You can also supply a `.pt` or `.npy` file containing an array of shape `(T, 12)`, where `T` is the number of frames. Arrange the columns in DISFA order (`1, 2, 4, 5, 6, 9, 12, 15, 17, 20, 25, 26`).
 
-- `demo/au_seqs/`: the 25 sequences of the demo (64 frames: 16 rising, 32 holding, 16 falling; level 5, AU5 4):
-  the 12 single AUs and `brows_up` 1+2, `worry` 1+4, `glare` 4+5, `surprise` 1+2+5+25+26, `duchenne` 6+12,
-  `smile_open` 6+12+25, `laugh` 6+12+25+26, `sad` 1+4+15, `lip_corner_down` 15+17, `fear` 1+2+4+5+20+25,
-  `anger` 4+5+17, `disgust` 4+9+15, `mouth_open` 25+26.
-- `au2render/examples/au_seqs/`: shorter test sequences (40 frames, peak 3–4).
+#### Example sequences
 
-Make your own with `au2render/make_au_combos.py`, e.g. with the demo timing:
+The `demo/au_seqs/` directory contains **25 sequences**. Twelve activate a single AU each, and the remaining 13 combine multiple AUs. Each sequence lasts 64 frames. The intensity rises for 16 frames, holds for 32, and falls for 16. All active AUs peak at 5 except AU5, which peaks at 4.
+
+| Sequence | Active AUs |
+|---|---|
+| `brows_up` | 1 + 2 |
+| `worry` | 1 + 4 |
+| `glare` | 4 + 5 |
+| `surprise` | 1 + 2 + 5 + 25 + 26 |
+| `duchenne` | 6 + 12 |
+| `smile_open` | 6 + 12 + 25 |
+| `laugh` | 6 + 12 + 25 + 26 |
+| `sad` | 1 + 4 + 15 |
+| `lip_corner_down` | 15 + 17 |
+| `fear` | 1 + 2 + 4 + 5 + 20 + 25 |
+| `anger` | 4 + 5 + 17 |
+| `disgust` | 4 + 9 + 15 |
+| `mouth_open` | 25 + 26 |
+
+For shorter tests, use the 40-frame sequences in `au2render/examples/au_seqs/`. Their peak intensities range from 3 to 4.
+
+#### Create your own sequences
+
+Use `au2render/make_au_combos.py` to combine AUs and set their peak intensities. This example creates three sequences with the same timing as the `duchenne` demo. The `smile` sequence sets AU6 to peak at 3 and AU12 at 4.
 
 ```bash
 python au2render/make_au_combos.py --out my_seqs --like demo/au_seqs/duchenne.csv --level 5 \
@@ -200,55 +258,57 @@ python au2render/make_au_combos.py --out my_seqs --like demo/au_seqs/duchenne.cs
 
 ### AU gains
 
-`--au_gain AU=g` multiplies that AU's FLAME offset by `g`. It is a geometric gain, separate from the 0–5
-intensity. The v2 setting was chosen by comparing several settings on FFHQ and CelebV-HQ faces:
+Use `--au_gain AU=g` to multiply the FLAME offset for a given AU by `g`. This changes the magnitude of the facial movement while keeping the input intensity on the original 0–5 scale. For example, `--au_gain 6=5` multiplies the offset for AU6 by five.
 
-| AU | gain | note |
-|---|---|---|
-| 1, 2, 4, 5 | 5, 8, 3, 2.5 | the FLAME brow and lid movements are small |
-| 6 | 5 | cleaned basis (lower lids and cheeks only); subtle |
-| 9, 15, 17 | 5 | 10 made the mouth larger but brought fangs, O-shaped mouths and teeth artifacts; AU15 / AU17 did not get clearly stronger at 10 or 15 |
-| 20 | 3 | cleaned basis (no lip-corner raise) |
-| 25 | 1.5 | |
-| 12, 26 | 1 | |
+We selected the following gains for **v2** after comparing several settings on FFHQ and CelebV-HQ images.
+
+| AU | Gain | Observations |
+|---|---:|---|
+| 1 | 5 | FLAME produces small inner brow movements. |
+| 2 | 8 | FLAME produces small outer brow movements. |
+| 4 | 3 | Brow lowering is subtle in FLAME. |
+| 5 | 2.5 | Upper eyelid movement is subtle in FLAME. |
+| 6 | 5 | We restrict the movement to the lower eyelids and cheeks. The effect remains subtle. |
+| 9, 15, 17 | 5 | At a gain of 10, the mouth sometimes formed an exaggerated O shape and the teeth could appear fang-like. Gains of 10 or 15 did little to strengthen AU15 or AU17. |
+| 20 | 3 | We remove the upward movement of the lip corners from the basis for AU20. |
+| 25 | 1.5 | We slightly increase lip separation. |
+| 12, 26 | 1 | We use the original offsets. |
 
 ### Head motion
 
-`make_au_pose_renders.py --pose <video>` takes the head rotation from a video of a moving head (a square face
-crop, e.g. made with `demo/crop_face.py`). With `--pose_mode relative` the rotation relative to the first used
-frame is added to the input image's head pose; `--pose_start` / `--pose_stride` choose the part of the video,
-`--pose_scale` scales the rotation, `--pose_max_deg` limits it and `--pose_sigma` smooths it (frames). The AU
-sequence and the pose video are aligned frame by frame. The demo uses `--pose_sigma 2 --pose_max_deg 15`.
+To transfer head rotation from a driving video, pass `--pose <video>` to `make_au_pose_renders.py`. Use a square face crop, which you can prepare with `demo/crop_face.py`. The script aligns the pose video with the AU sequence frame by frame.
 
-### Demo
+| Option | Effect |
+|---|---|
+| `--pose_mode relative` | Adds the change in rotation since the first selected video frame to the head pose in the input image. |
+| `--pose_start` | Selects the first frame of the driving video. |
+| `--pose_stride` | Sets the interval between sampled frames. |
+| `--pose_scale` | Scales the rotation. |
+| `--pose_max_deg` | Limits the rotation in degrees. |
+| `--pose_sigma` | Controls temporal smoothing of the rotation, measured in frames. |
 
-`demo/run_demo.sh` makes a demo grid from a list (one row per tile: image, AU sequence, pose video, start frame,
-label, AUs; see `demo/demo_list.example.csv`): condition videos for each row, one animation run for all, then
-`demo/make_demo_grid.py` tiles the videos into an MP4 and a GIF. For the GIFs above we animated 48 CelebV-HQ
-faces (the most neutral, frontal frame of each clip) with all 25 sequences of `demo/au_seqs/` and picked clips
-by eye.
+For the demos above, we used `--pose_sigma 2 --pose_max_deg 15`.
+
 
 ### Known limitations
 
-- **Weak AUs**: AU6 (cheek raiser), AU15 (lip corner depressor) and AU17 (chin raiser) are subtle. The cheek
-  bulge, crow's feet and chin boss are not part of the FLAME geometry, and small lip-corner movements are not
-  followed; larger gains did not help. As a result, `sad` (1+4+15) looks much like `worry` (1+4).
-- **Brow-only sequences** (e.g. AU1+2) often lower or close the eyes.
-- `fear`, `anger` and AU9 alone come out weak or look like speech.
-- **Open mouths** can show artifacts for a few frames: a white blob filling the mouth, fang-like teeth, dark gaps
-  between the teeth.
-- **Busy backgrounds** (foliage, patterned wallpaper) flicker; plain backgrounds are stable.
-- **Framing**: faces much larger than in the training data (eye distance above ≈ 0.25 of the frame width) give
-  clearly weaker expressions (see [Input images](#input-images)).
-- Tested with 64-frame clips at 20 fps and head rotations up to about 15°.
+We observed the following limitations when testing 64-frame clips at 20 fps.
 
-### Other code in this release
+- AU6 (cheek raiser), AU15 (lip corner depressor), and AU17 (chin raiser) can be difficult to see. The FLAME geometry we use does not capture cheek bulges, crow's feet, or the raised contour of the chin. Small movements at the corners of the mouth can also disappear in the final animation. As a result, `sad` (AU1 + AU4 + AU15) often looks similar to `worry` (AU1 + AU4).
+- Moving only the brows, as in `brows_up` (AU1 + AU2), can cause the eyelids to droop or the eyes to close.
+- Fine details such as foliage or patterned wallpaper can flicker. Plain backgrounds tend to remain stable.
+- Expressions become visibly weaker when the distance between the eyes exceeds about 25% of the image width. See [Input images](#input-images) for cropping guidance.
 
-- `au2render/fit_au_basis.py` fits the AU basis on DISFA (per-frame SMIRK expressions, AU labels re-estimated
-  from the 3D geometry; these preprocessing scripts are not included); `au2render/clean_au_basis.py` restricts
-  AU6 and AU20 to their face regions and reports how far every AU moves the face.
+### Fitting and refining the AU basis
+
+We include two scripts for working with the AU basis.
+
+- `au2render/fit_au_basis.py` fits the basis on DISFA using per-frame SMIRK expression estimates and AU labels that we re-estimated from 3D geometry. This release does not include the preprocessing scripts that generate these inputs.
+- `au2render/clean_au_basis.py` restricts the effects of AU6 and AU20 to their target regions and reports the magnitude of the facial displacement for each AU.
 
 ## Citation
+
+If you use AUAnimation in your research, please cite our paper.
 
 ```bibtex
 @article{wei2026auanimation,
@@ -259,7 +319,7 @@ by eye.
 }
 ```
 
-v2 uses MagicPortrait:
+If you use **v2**, please also cite MagicPortrait.
 
 ```bibtex
 @article{wei2025magicportrait,
@@ -272,4 +332,4 @@ v2 uses MagicPortrait:
 
 ## Acknowledgements
 
-This code builds on [Champ](https://github.com/fudan-generative-vision/champ), [Moore-AnimateAnyone](https://github.com/MooreThreads/Moore-AnimateAnyone), [MagicAnimate](https://github.com/magic-research/magic-animate), [AnimateDiff](https://github.com/guoyww/AnimateDiff), [DECA](https://github.com/yfeng95/DECA), [DiffusionRig](https://github.com/adobe-research/diffusion-rig), [SMIRK](https://github.com/georgeretsi/smirk) and [FLAME](https://flame.is.tue.mpg.de/). The AU basis is fitted on [DISFA](http://mohammadmahoor.com/disfa/), and the demo uses images from [CelebV-HQ](https://github.com/CelebV-HQ/CelebV-HQ). We thank the authors for releasing their code and data.
+Our implementation builds on [Champ](https://github.com/fudan-generative-vision/champ), [Moore-AnimateAnyone](https://github.com/MooreThreads/Moore-AnimateAnyone), [MagicAnimate](https://github.com/magic-research/magic-animate), [AnimateDiff](https://github.com/guoyww/AnimateDiff), [DECA](https://github.com/yfeng95/DECA), [DiffusionRig](https://github.com/adobe-research/diffusion-rig), [SMIRK](https://github.com/georgeretsi/smirk), and [FLAME](https://flame.is.tue.mpg.de/). We fit the AU basis on [DISFA](http://mohammadmahoor.com/disfa/) and use images from [CelebV-HQ](https://github.com/CelebV-HQ/CelebV-HQ) for the demos. We thank the authors of these projects for sharing their code and datasets.
