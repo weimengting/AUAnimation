@@ -12,8 +12,8 @@ Official implementation of **AUAnimation**, accepted to *IEEE Transactions on Af
 <p align="center">
   <img src="assets/demo_one_person.gif" width="70%" alt="one face with six AU combinations">
 </p>
-<p align="center"><em>AU-driven animation (v2). Every clip starts from a single image and is driven only by the AU
-combination written under it (plus a small head motion taken from a driving video). Input images are frames from
+<p align="center"><em>Every clip starts from a single image and is driven only by the AU
+combination written under it plus a small head motion taken from a driving video. Input images are frames from
 CelebV-HQ. MP4 versions: <a href="assets/demo_people.mp4">nine faces</a>, <a href="assets/demo_one_person.mp4">one face</a>.</em></p>
 
 ## Overview
@@ -25,15 +25,14 @@ AUAnimation animates a single face image under semantic control from facial Acti
 
 ### v2 (December 2026): AU-driven animation
 
-v2 is a release for **animating a face image from an AU sequence**. It does not reproduce the paper's numbers.
+We release **v2**, an improved version of our original framework. We refine the AU-to-FLAME mapping to reduce coupling between AU-induced deformations and suppress frame-to-frame jitter. We also integrate **MagicPortrait** to enable facial animation from a single image and an AU sequence.
 
 - **AU → FLAME** (`au2render/`): a per-AU FLAME expression basis fitted on DISFA, used instead of the Sem2Geo
   Mapper. AU6 and AU20 are restricted to their face regions (`v2/au_basis_clean.pt`).
 - **FLAME → video**: the AU-driven FLAME face is rendered as three condition videos (shaded render, depth, normal)
   that drive [MagicPortrait](https://github.com/weimengting/MagicPortrait), our face reenactment model with the
   same architecture as the Animation Model and a guidance encoder per condition. In our tests it gave more
-  stable results, especially around the eyes, than our fine-tuned versions of the Animation Model.
-- Inference uses non-wrapping sliding context windows (`context_schedule: sliding`).
+  stable results, especially around the eyes.
 
 Jump to [AU-driven animation (v2)](#au-driven-animation-v2).
 
