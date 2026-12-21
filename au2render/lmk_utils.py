@@ -1,10 +1,7 @@
 """
 FLAME landmarks -> render-frame pixels, and the face-contour drawing (lips, brows, eyes) used as extra guidance.
 
-numpy + cv2 only. Keep ONE version of this file and copy it to both places, because training renders and
-inference renders must be drawn by exactly the same code:
-    au2render/lmk_utils.py                 (extract_render_videos_smooth.py, make_au_pose_renders.py)
-    animation_model/datasets/lmk_utils.py  (celedataset.py)
+numpy + cv2 only. Used by make_au_pose_renders.py (render-pixel landmarks; optional face lines).
 
 Parts (68-point convention), RGB colours that never occur in a render (skin, orange mouth interior, black background):
     lips    outer 48-59 green (0, 255, 0), inner 60-67 blue (0, 0, 255), closed
@@ -44,7 +41,7 @@ def lmk_to_pixels(raw, tform, crop_size, orig_hw, hw):
 
 
 def lmk_pixels(z, idx=None):
-    """z: np.load(<name>.npz) from extract_render_videos_smooth.py --save_codes.
+    """z: np.load(<name>.npz) with per-frame FLAME landmarks (lmk2d_raw, tform, crop_size, orig_hw, hw).
     Returns (T, 68, 2) pixels of the render video (or only the frames in idx); NaN where not drawn."""
     raw, tf = z["lmk2d_raw"], z["tform"]
     if idx is not None:

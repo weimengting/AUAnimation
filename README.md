@@ -18,43 +18,35 @@ CelebV-HQ. MP4 versions: <a href="assets/demo_people.mp4">nine faces</a>, <a hre
 
 ## Overview
 
-AUAnimation animates a single face image under semantic control from facial Action Units (AUs). The framework has two components:
-
-- **Sem2Geo Mapper**: maps AU intensities to FLAME expression and jaw-pose parameters.
-- **Animation Model** (`animation_model/`): a reference-guided video diffusion model that animates the source image from rendered FLAME geometry. It is built on Stable Diffusion v1.5, with AnimateDiff motion modules for temporal consistency.
-
-### v2 (December 2026): AU-driven animation
+AUAnimation animates a single face image under semantic control from facial Action Units (AUs).
 
 We release **v2**, an improved version of our original framework. We refine the AU-to-FLAME mapping to reduce coupling between AU-induced deformations and suppress frame-to-frame jitter. We also integrate **MagicPortrait** to enable facial animation from a single image and an AU sequence.
 
-- **AU → FLAME** (`au2render/`): a per-AU FLAME expression basis fitted on DISFA, used instead of the Sem2Geo
-  Mapper. AU6 and AU20 are restricted to their face regions (`v2/au_basis_clean.pt`).
+- **AU → FLAME** (`au2render/`): a per-AU FLAME expression basis fitted on DISFA. AU6 and AU20 are restricted to
+  their face regions (`v2/au_basis_clean.pt`).
 - **FLAME → video**: the AU-driven FLAME face is rendered as three condition videos (shaded render, depth, normal)
-  that drive [MagicPortrait](https://github.com/weimengting/MagicPortrait), our face reenactment model with the
-  same architecture as the Animation Model and a guidance encoder per condition. In our tests it gave more
-  stable results, especially around the eyes.
-
-Jump to [AU-driven animation (v2)](#au-driven-animation-v2).
+  that drive [MagicPortrait](https://github.com/weimengting/MagicPortrait), our face reenactment model: a
+  reference-guided video diffusion model built on Stable Diffusion v1.5 with AnimateDiff motion modules and a
+  guidance encoder per condition. In our tests it gave more stable results, especially around the eyes.
 
 ## Repository Structure
 
 ```
-animation_model/
-├── configs/
-│   └── inference/magicportrait.yaml   # v2: MagicPortrait with depth / normal / render conditions
+animation_model/        # video diffusion model (MagicPortrait architecture)
+├── configs/inference/magicportrait.yaml
 ├── models/
 ├── pipelines/
 ├── utils/
-├── train_s1.py         # stage 1: image-level training
-├── train_s2.py         # stage 2: motion module training
-├── inference.py        # driving video (config-based)
-└── animate_batch.py    # face image + condition video(s), used for AU-driven animation
-au2render/              # v2: AU sequence -> FLAME condition videos (DECA + SMIRK env)
+├── inference.py        # sampling loop
+└── animate_batch.py    # face image + condition videos -> video
+au2render/              # AU sequence -> FLAME condition videos (DECA + SMIRK env)
 ├── decalib_patch/      # files to copy into DiffusionRig's decalib/
 ├── examples/au_seqs/   # example AU sequences (.csv)
 ├── make_au_pose_renders.py
+├── fit_au_basis.py     # fits the AU basis on DISFA
+├── clean_au_basis.py   # restricts AU6 / AU20 to their face regions
 └── ...
-run_au_v2.sh            # both steps of AU-driven animation
+run_au_v2.sh            # both steps in one command
 demo/                   # README demo: AU sequences, face crops, batch run, GIF grid
 assets/                 # demo GIF / MP4
 ```
@@ -67,51 +59,18 @@ cd AUAnimation/animation_model
 conda create -n auanimation python=3.10 -y
 conda activate auanimation
 pip install torch==2.12.1 torchvision==0.27.1 --index-url https://download.pytorch.org/whl/cu126
-pip install -r requirements.txt
-```
- 
-**Render-video extraction uses [DECA](https://github.com/yfeng95/DECA) in a separate environment. Follow DECA's installation instructions; `ffmpeg` must also be available on the system.** For v2, see [Setup of the DECA environment](#setup-of-the-deca-environment).
-
-## Pretrained Models
-
-Download the following models and set their paths in the config files:
-
-| Model | Source | Config key |
-|---|---|---|
-| Stable Diffusion v1.5 | [stable-diffusion-v1-5/stable-diffusion-v1-5](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5) | `base_model_path` |
-| SD VAE (ft-MSE) | [stabilityai/sd-vae-ft-mse](https://huggingface.co/stabilityai/sd-vae-ft-mse) | `vae_model_path` |
-| AnimateDiff motion module | [guoyww/animatediff](https://huggingface.co/guoyww/animatediff) | `mm_path` (stage 2 init) |
-
-### AUAnimation checkpoints
-
-Our trained weights are available on [Hugging Face](https://huggingface.co/mengtingwei/AUAnimation):
-
-| File | Description |
-|---|---|
-| `stage1/denoising_unet.pth` | Denoising UNet (stage 1) |
-| `stage1/reference_unet.pth` | Reference UNet (stage 1) |
-| `stage1/guidance_encoder_render.pth` | Guidance encoder for rendered FLAME maps (stage 1) |
-| `stage2/motion_module.pth` | Motion module (stage 2) |
-| `v2/au_basis_clean.pt` | v2 AU → FLAME basis |
-
-Download them with:
-
-```bash
-hf download mengtingwei/AUAnimation --local-dir checkpoints/AUAnimation
+pip install -r ../requirements.txt
 ```
 
-Then set the following in `configs/inference/inference.yaml`:
+The condition videos are made with DECA + SMIRK in a separate environment; see
+[Setup of the DECA environment](#setup-of-the-deca-environment). `ffmpeg` must be available on the system.
 
-```yaml
-ckpt_dir: 'checkpoints/AUAnimation/stage1'
-motion_module_path: 'checkpoints/AUAnimation/stage2/motion_module.pth'
-```
+## Checkpoints
 
-### v2 checkpoints
-
-v2 needs the AU basis and the [MagicPortrait](https://huggingface.co/mengtingwei/MagicPortrait) weights
-(`ckpts/`: denoising and reference UNets, guidance encoders for depth / normal / render, motion module). From
-`animation_model/`, these paths match `configs/inference/magicportrait.yaml` and `run_au_v2.sh`:
+v2 needs the AU basis, the [MagicPortrait](https://huggingface.co/mengtingwei/MagicPortrait) weights
+(`ckpts/`: denoising and reference UNets, guidance encoders for depth / normal / render, motion module),
+Stable Diffusion v1.5 and the SD VAE. From `animation_model/`, these paths match
+`configs/inference/magicportrait.yaml` and `run_au_v2.sh`:
 
 ```bash
 hf download mengtingwei/AUAnimation v2/au_basis_clean.pt --local-dir checkpoints/AUAnimation
@@ -120,96 +79,7 @@ hf download stable-diffusion-v1-5/stable-diffusion-v1-5 --local-dir checkpoints/
 hf download stabilityai/sd-vae-ft-mse --local-dir checkpoints/sd-vae-ft-mse
 ```
 
-## Data Preparation
-
-We train on [CelebV-HQ](https://github.com/CelebV-HQ/CelebV-HQ). To keep the file count manageable, guidance maps are stored as **one video per clip**, not as per-frame images. Each render video is frame-aligned with its source video.
-
-### 1. Source videos
-
-Place the cropped face clips in a single folder:
-
-```
-CelebV-HQ/
-└── videos/
-    ├── -2KGPYEFnsU_9.mp4
-    ├── ...
-```
-
-### 2. Render videos
-
-For every frame, we fit FLAME with [DECA](https://github.com/yfeng95/DECA) and render the face mesh. Results are written as losslessly encoded mp4 files (`libx264rgb -crf 0`), one per source video and guidance type. The file name is the same as the source video's:
-
-```
-CelebV-HQ/
-├── videos/
-│   └── -2KGPYEFnsU_9.mp4
-└── render_videos/
-    ├── render/                 # rendered shaded mesh (used by default)
-    │   └── -2KGPYEFnsU_9.mp4
-    ├── depth/                  # optional
-    │   └── -2KGPYEFnsU_9.mp4
-    └── normal/                 # optional
-        └── -2KGPYEFnsU_9.mp4
-```
-
-Notes:
-
-- **Subfolder names must match the guidance type names** in the config (`guids` for training, `guidance_types` for inference). For example, `guids: ['render']` reads from `render_videos/render/`, and the corresponding checkpoint is named `guidance_encoder_render.pth`.
-- **Odd frame dimensions are padded to even sizes** by ffmpeg. The data loaders crop render frames back to the source resolution.
-- The condition videos are RGB-encoded (`libx264rgb`). Some players (QuickTime, browsers) show them in wrong colours (green / pink); the data is fine, use VLC / ffplay or decode with ffmpeg / decord.
-
-### 3. How samples are built
-
-- **Stage 1 (image level)**: from each clip, a *reference* frame and a *target* frame are sampled. The model receives the reference image and the guidance map of the **target** frame, and learns to reconstruct the target frame.
-- **Stage 2 (video level)**: a clip of `sample_frames` consecutive frames is sampled with stride `sample_rate`, together with the aligned guidance clip and one reference frame from the same video. Only the motion modules are trained; the other weights are initialized from stage 1.
-
-All frames are resized to 512×512.
-
-## Training
-
-Set the data root, render root and pretrained model paths in the configs first. `train_bs` is the per-GPU batch size.
-
-**Stage 1**
-
-```bash
-accelerate launch train_s1.py --config configs/train/stage1.yaml
-```
-
-**Stage 2**: set `stage1_ckpt_dir` to the stage 1 output.
-
-```bash
-accelerate launch train_s2.py --config configs/train/stage2.yaml
-```
-
-Keep `sample_frames` ≤ `temporal_position_encoding_max_len` (32).
-
-## Inference
-
-Edit `configs/inference/inference.yaml`:
-
-```yaml
-data:
-  video_path: '/path/to/CelebV-HQ/videos/-2KGPYEFnsU_9.mp4'   # driving video
-  render_dir: '/path/to/CelebV-HQ/render_videos'
-  ref_frame_idx: 0        # reference frame taken from the driving video (self-reenactment)
-  ref_image_path: null    # set to an external face image for cross-identity animation
-  frame_range: [0, 120]   # null = whole video
-
-ckpt_dir: '/path/to/stage1_checkpoint'
-motion_module_path: '/path/to/motion_module.pth'
-guidance_types: ['render']
-context_frames: 12        # must match stage 2 sample_frames (12)
-context_overlap: 4
-context_schedule: sliding # default; non-wrapping windows, cross-faded
-```
-
-Then run:
-
-```bash
-python inference.py --config configs/inference/inference.yaml
-```
-
-## AU-driven animation (v2)
+## AU-driven animation
 
 Two steps, in two environments:
 
@@ -240,12 +110,21 @@ Licenses: DiffusionRig and DECA are for non-commercial research only; see `au2re
 
 ### Run
 
+From the repository root:
+
 ```bash
-DECA_PY=/path/to/deca_env/bin/python ANIM_PY=/path/to/auanimation_env/bin/python \
-bash run_au_v2.sh face.png demo/au_seqs/smile_open.csv out
+export DECA_PY=/path/to/deca_env/bin/python ANIM_PY=/path/to/auanimation_env/bin/python
+# crop the photo like the training data first (see "Input images"); this matters for the result
+$DECA_PY demo/crop_face.py photo.jpg --out_dir inputs               # -> inputs/photo.png
+# animate
+bash run_au_v2.sh inputs/photo.png demo/au_seqs/smile_open.csv out
 # -> out/videos/smile_open.mp4 and out/videos/smile_open_grid.mp4 (reference | result | render)
 # optional head motion: POSE=head_motion.mp4 bash run_au_v2.sh ...
 ```
+
+For a first test, use a roughly neutral, frontal face on a plain background and one of the sequences that work for
+almost every face: `laugh`, `smile_open`, `surprise`, `mouth_open`, `disgust`. See
+[Known limitations](#known-limitations) for the weak ones.
 
 `run_au_v2.sh` runs these two steps with the v2 settings:
 
@@ -349,7 +228,7 @@ label, AUs; see `demo/demo_list.example.csv`): condition videos for each row, on
 faces (the most neutral, frontal frame of each clip) with all 25 sequences of `demo/au_seqs/` and picked clips
 by eye.
 
-### Known limitations (v2)
+### Known limitations
 
 - **Weak AUs**: AU6 (cheek raiser), AU15 (lip corner depressor) and AU17 (chin raiser) are subtle. The cheek
   bulge, crow's feet and chin boss are not part of the FLAME geometry, and small lip-corner movements are not
@@ -365,16 +244,9 @@ by eye.
 
 ### Other code in this release
 
-- `au2render/extract_render_videos_smooth.py`: render extraction with temporal smoothing of the crop, pose,
-  camera and light (`--maps rendered depth normal`, `--save_codes` for per-frame FLAME codes and landmarks).
-- `au2render/prep_nersemble.py`: crops [NeRSemble](https://tobias-kirschstein.github.io/nersemble/) to
-  512 × 512 videos.
 - `au2render/fit_au_basis.py` fits the AU basis on DISFA (per-frame SMIRK expressions, AU labels re-estimated
   from the 3D geometry; these preprocessing scripts are not included); `au2render/clean_au_basis.py` restricts
   AU6 and AU20 to their face regions and reports how far every AU moves the face.
-- `animation_model/configs/train/stage1_{ft,lips,lines}.yaml` and the related changes in `train_s1.py` /
-  `datasets/celedataset.py` (region-weighted loss, several datasets, face lines drawn on the render): our
-  experiments with fine-tuning the Animation Model on CelebV-HQ + NeRSemble. These weights are not released.
 
 ## Citation
 

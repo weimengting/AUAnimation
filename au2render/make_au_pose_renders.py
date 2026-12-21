@@ -29,6 +29,7 @@ Batch: --img_dir (<name>.png) --au_dir (<name>.csv/.pt/.npy) [--pose_dir (<name>
 or --list rows.csv (name,image,au[,pose,pose_start]: any image x AU sequence x pose clip per row).
 """
 import os
+os.environ.setdefault('TORCHDYNAMO_DISABLE', '1')  # face_alignment calls torch.compile; fails without a C compiler
 import os.path as osp
 import sys
 import argparse

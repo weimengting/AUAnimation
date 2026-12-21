@@ -3,8 +3,7 @@ Step 2 of AU-driven animation (AUAnimation env): animate a face image with FLAME
 
 The condition videos come from au2render/make_au_pose_renders.py (AU sequence). The default model is
 MagicPortrait (configs/inference/magicportrait.yaml), which uses three conditions per frame: depth, normal and
-render (make_au_pose_renders.py --maps render depth normal). Configs with a single condition (e.g. the v1
-inference.yaml, guidance_types: ['render']) work the same way.
+render (make_au_pose_renders.py --maps render depth normal).
 
     # single image: pass the render video; depth/ and normal/ are taken from the same output folder
     python animate_batch.py --config configs/inference/magicportrait.yaml \
@@ -12,9 +11,6 @@ inference.yaml, guidance_types: ['render']) work the same way.
     # batch: every <name>.mp4 found in all <guid_root>/<type>/ folders is paired with <img_dir>/<name>.png
     python animate_batch.py --config configs/inference/magicportrait.yaml \
         --img_dir images --guid_root out --out_dir out/videos [--guid_scale normal=1.2]
-    # one-condition config: --render_dir instead of --guid_root
-    python animate_batch.py --config configs/inference/inference.yaml \
-        --img_dir images --render_dir out/render --out_dir out/videos
 
 The reference image should be the same square face crop that the conditions were made from (512 x 512).
 Models are loaded once; the `data:` section of the config is not used.
