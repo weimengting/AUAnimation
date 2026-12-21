@@ -308,8 +308,6 @@ We include two scripts for working with the AU basis.
 
 ## Citation
 
-If you use AUAnimation in your research, please cite our paper.
-
 ```bibtex
 @article{wei2026auanimation,
   title   = {AUAnimation: Semantically-controllable Facial Animation from a Static Image},
@@ -319,7 +317,6 @@ If you use AUAnimation in your research, please cite our paper.
 }
 ```
 
-If you use **v2**, please also cite MagicPortrait.
 
 ```bibtex
 @article{wei2025magicportrait,
