@@ -196,32 +196,38 @@ For batch processing, use `--img_dir` and `--au_dir` together, or pass `--list` 
 
 ### Input images
 
-Use a **512 × 512 square crop** with the centers of the eyes about **92 pixels apart**. This corresponds to 18% of the image width, the median eye spacing in the CelebV-HQ training videos.
+We found that the size of the face relative to the input image affects the quality of the animation. When the face occupies too much of the image, the generated expressions tend to be weaker, and visual artifacts are more likely to appear.
 
-We measured the distance between the eye centers using the same FLAME landmarks across datasets. The table shows how the size of the face in the crop affects the animation.
+To measure the relative face size, we use the distance between the centers of the eyes divided by the image width. We use the same FLAME landmarks across datasets and summarize our observations below.
 
-| Eye distance as a share of image width | Eye distance at 512 px | Observations |
+| Eye distance / image width | Eye distance at 512 px | Observations |
 |---|---|---|
-| 13–23% | 68–118 px | This range spans the 10th to 90th percentiles of the training videos. |
-| Up to about 25% | Up to about 128 px | The model still works well at this scale. FFHQ-aligned images typically measure about 24%. |
-| About 32% | About 165 px | Zooming in on the same FFHQ images by a factor of 1.33 led to visibly weaker expressions and more artifacts. |
+| 13–23% | 68–118 px | This range covers the middle 80% of our training videos on CelebV-HQ, with a median of 18%. |
+| Up to ~25% | Up to ~128 px | The model still produces good results. For reference, FFHQ-aligned images typically have a ratio of around 24%. |
+| ~32% | ~165 px | When we zoomed in on the same FFHQ images by a factor of 1.33, we observed noticeably weaker expressions and more visual artifacts. |
 
-Run `demo/crop_face.py` from the repository root in the DECA environment. The script uses `face_alignment` to measure eye spacing for each crop and warns you if it falls outside the 13–25% range. The rendering script, `make_au_pose_renders.py`, also checks this range.
+Based on these observations, we recommend using a **512 × 512 square crop** with an eye distance of approximately **92 pixels (18% of the image width)**, which matches the median of our training data.
+
+We provide a cropping script to help you prepare your input images. Run the following commands from the repository root in the DECA environment.
 
 ```bash
 python demo/crop_face.py photo.jpg --out_dir inputs                  # -> inputs/photo.png
 python demo/crop_face.py portrait.png --out_dir inputs --pad white   # photo on a white background
 ```
 
-If the crop extends beyond the photo, the script pads the image to preserve the intended face size. Choose `replicate`, `white`, `black`, or `reflect` with `--pad`. Use `--pad none` to shrink the crop to fit the photo.
+The script uses `face_alignment` to measure the relative eye distance and displays a warning if it falls outside the 13–25% range. We also include the same check in `make_au_pose_renders.py`.
 
-**The starting expression matters.** With `--base_exp input`, we add the AU offsets to the expression in the photo. If the person is frowning or has their mouth open, that expression can persist throughout the animation. Use `--base_exp zero` to start from a neutral FLAME expression.
+If the crop extends beyond the original image, the script automatically pads the image to maintain the desired face size. You can choose from `replicate`, `white`, `black`, and `reflect` using `--pad`, or use `--pad none` to shrink the crop to fit the original image.
+
+In addition to the face size, the facial expression in the input image also affects the animation. By default (`--base_exp input`), we apply the AU offsets to the original expression in the image. For example, if the person is frowning or has their mouth open, these features may persist throughout the animation. So we recommend using an image with a neutral expression. Alternatively, you can use `--base_exp zero` to start from a neutral FLAME expression.
 
 ### AU sequences
 
-We support all 12 AUs in DISFA, with intensities ranging from **0 to 5**.
+An AU sequence describes how the facial expression changes over time by specifying the intensity of each AU at every frame. We support all 12 AUs in DISFA, with intensities ranging from **0 to 5**, where 0 indicates no activation and 5 indicates the maximum intensity.
 
-To specify a sequence in a CSV file, list the AUs in the header and add one row per frame. The script sets any omitted AUs to zero. For example, the first two frames of a smile might look like this.
+You can define your own AU sequence using a `.csv` file, where each column represents an AU and each row corresponds to a video frame. You only need to include the AUs you want to control. We set the intensities of all remaining AUs to zero.
+
+For example, to generate a smile, you can gradually increase the intensities of AU6 (cheek raiser) and AU12 (lip corner puller). The first two frames of such a sequence could look like this.
 
 ```csv
 AU6,AU12
@@ -229,7 +235,11 @@ AU6,AU12
 0.256,0.342
 ```
 
-You can also supply a `.pt` or `.npy` file containing an array of shape `(T, 12)`, where `T` is the number of frames. Arrange the columns in DISFA order (`1, 2, 4, 5, 6, 9, 12, 15, 17, 20, 25, 26`).
+We also support `.pt` and `.npy` files containing an array of shape `(T, 12)`, where `T` is the number of frames. For these formats, all 12 AUs must be included in the following DISFA order.
+
+```text
+AU1, AU2, AU4, AU5, AU6, AU9, AU12, AU15, AU17, AU20, AU25, AU26
+```
 
 #### Example sequences
 
@@ -255,46 +265,65 @@ For shorter tests, use the 40-frame sequences in `au2render/examples/au_seqs/`. 
 
 #### Create your own sequences
 
-Use `au2render/make_au_combos.py` to combine AUs and set their peak intensities. This example creates three sequences with the same timing as the `duchenne` demo. The `smile` sequence sets AU6 to peak at 3 and AU12 at 4.
+We provide a script, `au2render/make_au_combos.py`, to help you create your own AU sequences by combining different AUs and specifying their peak intensities.
+
+For example, the following command generates three AU sequences using the same timing as the `duchenne` demo.
 
 ```bash
 python au2render/make_au_combos.py --out my_seqs --like demo/au_seqs/duchenne.csv --level 5 \
     worry=1+4 smile=6:3+12:4 jaw_drop=26
 ```
 
+Here, `--like` specifies the reference sequence for the timing of AU activation, and `--level` sets the default peak intensity. You can also specify a different peak intensity for each AU using the `AU:intensity` format.
+
+- `worry=1+4` combines AU1 and AU4, both with a peak intensity of 5.
+- `smile=6:3+12:4` combines AU6 and AU12 with peak intensities of 3 and 4, respectively.
+- `jaw_drop=26` activates AU26 alone with a peak intensity of 5.
+
+The generated sequences are saved in the `my_seqs/` directory.
+
 ### AU gains
 
-Use `--au_gain AU=g` to multiply the FLAME offset for a given AU by `g`. This changes the magnitude of the facial movement while keeping the input intensity on the original 0–5 scale. For example, `--au_gain 6=5` multiplies the offset for AU6 by five.
+In our experiments, we found that different AUs produced different amounts of facial movement when mapped to FLAME, even at the same intensity. For example, brow movements were often too subtle to be clearly visible in the generated videos, while mouth opening was already noticeable at the original scale.
 
-We selected the following gains for **v2** after comparing several settings on FFHQ and CelebV-HQ images.
+To address this, we introduce an individual gain for each AU to adjust the magnitude of its corresponding FLAME deformation. This allows us to amplify subtle facial movements while keeping the original AU intensities within the 0–5 range.
+
+You can adjust the gain for each AU using `--au_gain AU=g`. For example, `--au_gain 6=5` scales the FLAME offset associated with AU6 by a factor of five without changing its input intensity.
+
+We experimented with different gain settings on images from FFHQ and CelebV-HQ and selected the following values for **v2**.
 
 | AU | Gain | Observations |
 |---|---:|---|
-| 1 | 5 | FLAME produces small inner brow movements. |
-| 2 | 8 | FLAME produces small outer brow movements. |
-| 4 | 3 | Brow lowering is subtle in FLAME. |
-| 5 | 2.5 | Upper eyelid movement is subtle in FLAME. |
-| 6 | 5 | We restrict the movement to the lower eyelids and cheeks. The effect remains subtle. |
-| 9, 15, 17 | 5 | At a gain of 10, the mouth sometimes formed an exaggerated O shape and the teeth could appear fang-like. Gains of 10 or 15 did little to strengthen AU15 or AU17. |
-| 20 | 3 | We remove the upward movement of the lip corners from the basis for AU20. |
-| 25 | 1.5 | We slightly increase lip separation. |
-| 12, 26 | 1 | We use the original offsets. |
+| 1 | 5 | The original inner brow movement was relatively small. |
+| 2 | 8 | The outer brow required greater amplification to produce a visible movement. |
+| 4 | 3 | Brow lowering was relatively subtle at the original scale. |
+| 5 | 2.5 | A moderate gain improved the visibility of upper eyelid movement. |
+| 6 | 5 | We restricted the deformation to the lower eyelids and cheeks. The resulting movement remained relatively subtle. |
+| 9, 15, 17 | 5 | Increasing the gain to 10 sometimes produced exaggerated O-shaped mouths and unnatural teeth. Further increasing the gains for AU15 and AU17 to 10 or 15 did not noticeably improve their visibility. |
+| 20 | 3 | We removed the unintended upward movement of the lip corners from the AU20 basis. |
+| 25 | 1.5 | A small gain helped increase lip separation. |
+| 12, 26 | 1 | The original deformations were sufficiently visible without amplification. |
+
+These values serve as a starting point. You can adjust them according to the desired strength of each facial movement, but larger gains do not necessarily produce better results and may introduce visual artifacts.
 
 ### Head motion
 
-To transfer head rotation from a driving video, pass `--pose <video>` to `make_au_pose_renders.py`. Use a square face crop, which you can prepare with `demo/crop_face.py`. The script aligns the pose video with the AU sequence frame by frame.
+In addition to controlling facial expressions through AU sequences, you can optionally introduce head motion from a driving video to make the animation more natural. The AU sequence controls the facial expression, and the driving video provides the head rotation.
 
-| Option | Effect |
+To enable head motion, pass `--pose <video>` to `make_au_pose_renders.py`. We recommend using a square face crop for the driving video, which you can prepare with `demo/crop_face.py`. The script aligns the head rotations with the AU sequence frame by frame.
+
+You can further adjust the head motion using the following options.
+
+| Option | Description |
 |---|---|
-| `--pose_mode relative` | Adds the change in rotation since the first selected video frame to the head pose in the input image. |
-| `--pose_start` | Selects the first frame of the driving video. |
-| `--pose_stride` | Sets the interval between sampled frames. |
-| `--pose_scale` | Scales the rotation. |
-| `--pose_max_deg` | Limits the rotation in degrees. |
-| `--pose_sigma` | Controls temporal smoothing of the rotation, measured in frames. |
+| `--pose_mode relative` | Transfers head rotation relative to the first selected frame of the driving video while preserving the initial head pose of the input image. |
+| `--pose_start` | Specifies the starting frame of the driving video. |
+| `--pose_stride` | Sets the sampling interval between frames of the driving video. |
+| `--pose_scale` | Adjusts the magnitude of the head rotation. |
+| `--pose_max_deg` | Limits the maximum head rotation in degrees. |
+| `--pose_sigma` | Controls the temporal smoothing of head rotations, with the smoothing parameter specified in frames. |
 
-For the demos above, we used `--pose_sigma 2 --pose_max_deg 15`.
-
+For the demos shown above, we used `--pose_sigma 2 --pose_max_deg 15` to smooth the head motion and limit the rotation to 15 degrees. If `--pose_max_deg` is not set, the head rotation follows the driving video without any limit.
 
 ### Known limitations
 
