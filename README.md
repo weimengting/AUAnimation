@@ -31,9 +31,13 @@ We release **v2** with an improved AU-to-FLAME mapping. In this version, we redu
 
 ### How it works
 
-1. **Generate conditioning videos from the AU sequence.** We use DECA and SMIRK to estimate the facial parameters of the input image. For each frame, we map AU intensities to offsets in FLAME expression and jaw pose using a basis fitted on DISFA. We add these offsets to the parameters estimated from the photo. We then render the mesh in three ways to produce a shaded video, a depth video, and a surface normal video.
+1. **Generate conditioning videos from the AU sequence.** 
 
-2. **Animate the input image with MagicPortrait.** We use the input image as the appearance reference and the three videos to guide facial motion. MagicPortrait builds on Stable Diffusion v1.5 and uses AnimateDiff motion modules and a separate guidance encoder for each type of conditioning video.
+   We use DECA and SMIRK to estimate the facial parameters of the input image. For each frame, we map AU intensities to offsets in FLAME expression and jaw pose using a basis fitted on DISFA. We add these offsets to the parameters estimated from the photo. We then render the mesh in three ways to produce a shaded video, a depth video, and a surface normal video.
+
+2. **Animate the input image with MagicPortrait.** 
+
+   We use the input image as the appearance reference and the three videos to guide facial motion. MagicPortrait builds on Stable Diffusion v1.5 and uses AnimateDiff motion modules and a separate guidance encoder for each type of conditioning video.
 
 [Installation](#installation) · [Checkpoints](#checkpoints) · [Run your first animation](#run) · [AU sequences](#au-sequences) · [Known limitations](#known-limitations)
 
