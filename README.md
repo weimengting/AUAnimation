@@ -180,6 +180,8 @@ python make_au_pose_renders.py --basis ../animation_model/checkpoints/AUAnimatio
     --maps render depth normal --out_dir out
 ```
 
+See [AU gains](#au-gains) for an explanation of the `--au_gain` values used above.
+
 **Stage 2. Animate the image.** 
 
 From `au2render/`, switch to the AUAnimation environment and run the following commands.
